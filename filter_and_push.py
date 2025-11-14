@@ -5,9 +5,9 @@ import smtplib
 from email.message import EmailMessage
 from email.utils import formatdate
 import subprocess
+from datetime import datetime
 
 # ----------------------- SETTINGS -----------------------
-# Email settings
 EMAIL_FROM = "donotreply@18wheels.ca"
 EMAIL_TO = "raymond.li@18wheels.ca"
 SMTP_SERVER = "smtp.office365.com"
@@ -15,13 +15,17 @@ SMTP_PORT = 587
 SMTP_USER = "donotreply@18wheels.ca"
 SMTP_PASS = "E@B9KCE7Z**ejRq"
 
-# Folder containing raw XLSX files
 RAW_FOLDER = r"C:\Users\RaymondLi\OneDrive - 18wheels.ca\downloads may 30 2023\test6\nov 2025 2\rh01 date filter test"
-
-# Path to your local GitHub repo
 REPO_PATH = r"C:\Users\RaymondLi\GitHub\rh01test"
 OUTPUT_FILE = os.path.join(REPO_PATH, "Filtered_Piece_Report.xlsx")
+LOG_FILE = os.path.join(REPO_PATH, "filter_and_push.log")
 # ---------------------------------------------------------
+
+def log(message):
+    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    with open(LOG_FILE, "a") as f:
+        f.write(f"[{timestamp}] {message}\n")
+    print(message)
 
 def send_email(subject, body, attachment_path=None):
     msg = EmailMessage()
@@ -51,15 +55,13 @@ def send_email(subject, body, attachment_path=None):
         return False, str(e)
 
 def get_latest_piece_file(folder):
-    """Return the newest XLSX file containing 'Piece' in its name."""
     files = glob(os.path.join(folder, "*Piece*.xlsx"))
     if not files:
         return None
-    files.sort(key=os.path.getmtime, reverse=True)  # newest first
+    files.sort(key=os.path.getmtime, reverse=True)
     return files[0]
 
 def push_to_github(repo_path, commit_message):
-    """Add, commit, and push changes to GitHub."""
     try:
         subprocess.run(["git", "-C", repo_path, "add", "."], check=True)
         subprocess.run(["git", "-C", repo_path, "commit", "-m", commit_message], check=True)
@@ -74,13 +76,13 @@ def process_file():
     if latest_file is None:
         error_msg = f"❌ NO FILE FOUND: No XLSX containing 'Piece' in {RAW_FOLDER}"
         send_email("Piece Report FAILED", error_msg)
-        print(error_msg)
+        log(error_msg)
         return
 
     try:
         df = pd.read_excel(latest_file)
 
-        # Convert all datetime columns to date only
+        # Convert datetime columns to date only
         for col in df.columns:
             if pd.api.types.is_datetime64_any_dtype(df[col]):
                 df[col] = df[col].dt.date
@@ -89,25 +91,25 @@ def process_file():
         df = df[df["Inv Status"].notna() & (df["Inv Status"].astype(str).str.strip() != "")]
         df = df[df["Quantity"] > 0]
 
-        # Save filtered file to GitHub repo
+        # Save filtered file
         df.to_excel(OUTPUT_FILE, index=False)
 
         # Push to GitHub
         success, git_msg = push_to_github(REPO_PATH, f"Update filtered report from {os.path.basename(latest_file)}")
 
-        # Send email notification
+        # Send email
         email_body = (
             f"✅ Successfully processed file:\n{os.path.basename(latest_file)}\n"
             f"Filtered rows: {len(df)}\nGit push status: {git_msg}"
         )
         send_email("Piece Report Filtered Successfully", email_body, attachment_path=OUTPUT_FILE)
 
-        print(email_body)
+        log(email_body)
 
     except Exception as e:
         error_msg = f"❌ ERROR processing file {latest_file}:\n{str(e)}"
         send_email("Piece Report FAILED", error_msg)
-        print(error_msg)
+        log(error_msg)
 
 if __name__ == "__main__":
     process_file()
